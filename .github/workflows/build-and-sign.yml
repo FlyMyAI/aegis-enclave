@@ -97,8 +97,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Install Cosign
+      - name: Install Cosign v3 (OCI Sigstore bundle format)
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        with:
+          cosign-release: "v3.1.7"
 
       - name: Keyless Sign Container Image Digest with Sigstore Cosign
         env:
@@ -108,7 +110,7 @@ jobs:
           echo "Signing immutable enclave image: ${IMAGE_REF}"
           cosign sign --yes "${IMAGE_REF}"
           cosign verify \
-            --certificate-identity-regexp="https://github.com/FlyMyAI/aegis-enclave/.github/workflows/build-and-sign.yml@.*" \
+            --certificate-identity-regexp="^https://github\.com/FlyMyAI/aegis-enclave/\.github/workflows/build-and-sign\.yml@" \
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             "${IMAGE_REF}"
 
