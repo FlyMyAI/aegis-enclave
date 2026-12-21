@@ -1,0 +1,252 @@
+rules:
+  - id: flymy.sota.python.torch-unsafe-load
+    languages: [python]
+    severity: ERROR
+    message: >
+      torch.load() without weights_only=True uses pickle under the hood and enables
+      arbitrary code execution when loading untrusted model checkpoints (CWE-502).
+      Pass weights_only=True or migrate to safetensors.
+    patterns:
+      - pattern: torch.load(...)
+      - pattern-not: torch.load(..., weights_only=True, ...)
+    metadata:
+      category: security
+      cwe: "CWE-502"
+      confidence: HIGH
+
+  - id: flymy.sota.python.ml-unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: >
+      Unsafe ML/Python binary deserialization (joblib.load / cloudpickle.loads /
+      dill.loads / shelve.open) executes arbitrary Python bytecode on untrusted inputs.
+    pattern-either:
+      - pattern: joblib.load(...)
+      - pattern: cloudpickle.loads(...)
+      - pattern: cloudpickle.load(...)
+      - pattern: dill.loads(...)
+      - pattern: dill.load(...)
+      - pattern: shelve.open(...)
+    metadata:
+      category: security
+      cwe: "CWE-502"
+      confidence: HIGH
+
+  - id: flymy.sota.python.jwt-signature-verification-disabled
+    languages: [python]
+    severity: ERROR
+    message: >
+      JWT decoded with signature verification disabled (verify_signature=False or verify=False).
+      Attackers can forge arbitrary identity and role claims (CWE-347).
+    pattern-either:
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern: 'jwt.decode(..., verify=False, ...)'
+    metadata:
+      category: security
+      cwe: "CWE-347"
+      confidence: HIGH
+
+  - id: flymy.sota.python.tls-verification-disabled
+    languages: [python]
+    severity: WARNING
+    message: >
+      TLS certificate verification disabled (verify=False or ssl._create_unverified_context).
+      Allows active MITM tampering of credentials and responses (CWE-295).
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)
+      - pattern: httpx.Client(..., verify=False, ...)
+      - pattern: httpx.AsyncClient(..., verify=False, ...)
+      - pattern: ssl._create_unverified_context(...)
+    metadata:
+      category: security
+      cwe: "CWE-295"
+      confidence: HIGH
+
+  - id: flymy.sota.python.sql-string-interpolation
+    languages: [python]
+    severity: ERROR
+    message: >
+      SQL query constructed via Python f-string or .format() inside execute().
+      Use parameterized queries to prevent SQL Injection (CWE-89).
+    pattern-either:
+      - pattern: $CUR.execute(f"...", ...)
+      - pattern: $CUR.execute($Q.format(...), ...)
+      - pattern: $CUR.executemany(f"...", ...)
+    metadata:
+      category: security
+      cwe: "CWE-89"
+      confidence: HIGH
+
+  - id: flymy.sota.python.xml-xxe-parser
+    languages: [python]
+    severity: WARNING
+    message: >
+      Standard XML parser invoked on potentially untrusted XML. Use defusedxml or
+      disable external entities / DTD resolution to prevent XXE and billion-laughs DoS.
+    pattern-either:
+      - pattern: xml.etree.ElementTree.fromstring(...)
+      - pattern: xml.etree.ElementTree.parse(...)
+      - pattern: lxml.etree.fromstring(...)
+      - pattern: xml.dom.minidom.parseString(...)
+    metadata:
+      category: security
+      cwe: "CWE-611"
+      confidence: MEDIUM
+
+  - id: flymy.sota.python.zipfile-extractall-zipslip
+    languages: [python]
+    severity: WARNING
+    message: >
+      ZipFile.extractall() without per-member path normalization can allow Zip Slip
+      directory traversal or symlink escape on untrusted archives (CWE-22).
+    pattern: $ZF.extractall(...)
+    metadata:
+      category: security
+      cwe: "CWE-22"
+      confidence: MEDIUM
+
+  - id: flymy.sota.python.cdp-wildcard-bind
+    languages: [python]
+    severity: ERROR
+    message: >
+      Browser remote debugging bound to 0.0.0.0 exposes Chrome DevTools Protocol (CDP)
+      across the network, allowing arbitrary session hijacking and local file access.
+    pattern-regex: --remote-debugging-address\s*[=\s]\s*["']?0\.0\.0\.0
+    metadata:
+      category: security
+      cwe: "CWE-284"
+      confidence: HIGH
+
+  - id: flymy.sota.js.jwt-decode-unverified
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >
+      jwt.decode() parses JWT payload WITHOUT verifying the cryptographic signature.
+      Verify whether authentication decisions rely on unverified claims; use jwt.verify().
+    pattern: jwt.decode(...)
+    metadata:
+      category: security
+      cwe: "CWE-347"
+      confidence: MEDIUM
+
+  - id: flymy.sota.js.tls-verification-disabled
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >
+      TLS certificate verification disabled (rejectUnauthorized: false or NODE_TLS_REJECT_UNAUTHORIZED=0),
+      enabling active MITM interception of credentials and API traffic.
+    pattern-either:
+      - pattern: '{ ..., rejectUnauthorized: false, ... }'
+      - pattern: 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"'
+    metadata:
+      category: security
+      cwe: "CWE-295"
+      confidence: HIGH
+
+  - id: flymy.sota.js.cors-permissive-credentials
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >
+      CORS configuration combines credentials: true with reflected/wildcard origin (origin: true or "*"),
+      allowing malicious websites to issue authenticated cross-origin requests and read responses.
+    pattern-either:
+      - pattern: '{ ..., origin: true, credentials: true, ... }'
+      - pattern: '{ ..., credentials: true, origin: true, ... }'
+      - pattern: '{ ..., origin: "*", credentials: true, ... }'
+      - pattern: '{ ..., credentials: true, origin: "*", ... }'
+    metadata:
+      category: security
+      cwe: "CWE-942"
+      confidence: HIGH
+
+  - id: flymy.sota.js.mcp-stdio-transport-spawn
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >
+      MCP StdioClientTransport spawns a local subprocess. Verify command and arguments come
+      from a strict trusted allowlist and cannot be influenced by untrusted config/prompts (CWE-78).
+    pattern: new StdioClientTransport(...)
+    metadata:
+      category: security
+      cwe: "CWE-78"
+      confidence: MEDIUM
+
+  - id: flymy.sota.js.prototype-pollution-lodash-merge
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >
+      Recursive object merge (_.merge / defaultsDeep) on untrusted JSON input can cause
+      Prototype Pollution (__proto__ / constructor.prototype) leading to auth bypass or RCE.
+    pattern-either:
+      - pattern: _.merge(...)
+      - pattern: _.defaultsDeep(...)
+      - pattern: lodash.merge(...)
+    metadata:
+      category: security
+      cwe: "CWE-1321"
+      confidence: MEDIUM
+
+  - id: flymy.sota.generic.curl-pipe-shell
+    languages: [generic]
+    severity: ERROR
+    message: >
+      Unverified remote script piped directly into a shell (curl/wget | sh/bash).
+      Supply-chain compromise or DNS/TLS hijack grants immediate arbitrary code execution.
+      Download pinned version, verify SHA-256 checksum/signature, then execute.
+    pattern-regex: (?i)(?:curl|wget)[^\n|]{5,240}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b
+    paths:
+      include:
+        - "*.sh"
+        - "*.yml"
+        - "*.yaml"
+        - "Dockerfile*"
+        - "*.dockerfile"
+        - "Makefile"
+    metadata:
+      category: security
+      cwe: "CWE-494"
+      confidence: HIGH
+
+  - id: flymy.sota.generic.chmod-docker-socket
+    languages: [generic]
+    severity: ERROR
+    message: >
+      World-writable permissions on /var/run/docker.sock (chmod 666/777) grant any unprivileged
+      local user or compromised process immediate root-equivalent host takeover.
+    pattern-regex: chmod\s+(?:[0]?[67]{3}|a\+[rwx]+|o\+[rwx]+)\s+[^\n]*docker\.sock
+    metadata:
+      category: security
+      cwe: "CWE-732"
+      confidence: HIGH
+
+  - id: flymy.sota.k8s.host-namespace-sharing
+    languages: [yaml]
+    severity: ERROR
+    message: >
+      Pod shares host namespace (hostNetwork / hostPID / hostIPC: true), breaking container
+      isolation and enabling host process inspection or node metadata access.
+    pattern-either:
+      - pattern: "hostPID: true"
+      - pattern: "hostIPC: true"
+      - pattern: "hostNetwork: true"
+    metadata:
+      category: security
+      cwe: "CWE-250"
+      confidence: HIGH
+
+  - id: flymy.sota.cicd.github-actions-write-all
+    languages: [yaml]
+    severity: ERROR
+    message: >
+      GitHub Actions workflow grants broad `permissions: write-all`, violating least privilege
+      and magnifying any workflow injection or compromised action into full repository/package takeover.
+    pattern: "permissions: write-all"
+    paths:
+      include:
+        - ".github/workflows/*.yml"
+        - ".github/workflows/*.yaml"
+    metadata:
+      category: security
+      cwe: "CWE-250"
+      confidence: HIGH

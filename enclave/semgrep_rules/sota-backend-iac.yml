@@ -1,0 +1,274 @@
+rules:
+  - id: flymy.sota.python.jinja2-unsandboxed-environment
+    languages: [python]
+    severity: ERROR
+    message: >
+      Unsandboxed jinja2.Environment detected. Rendering user-authored prompts,
+      instructions, or templates with Environment() allows Server-Side Template
+      Injection (SSTI -> RCE). Use jinja2.sandbox.ImmutableSandboxedEnvironment
+      and clear dangerous globals (cycler, lipsum, joiner, namespace).
+    pattern-either:
+      - pattern: jinja2.Environment(...)
+      - pattern: Environment(...)
+    pattern-not-inside: |
+      from jinja2.sandbox import ...
+    metadata:
+      category: security
+      cwe: "CWE-1336"
+      confidence: HIGH
+
+  - id: flymy.sota.python.dynamic-eval-sink
+    languages: [python]
+    severity: ERROR
+    message: >
+      Dynamic Python eval() call detected. Even on admin-authored formulas or
+      expressions, eval() with __builtins__ enables RCE. Replace with a
+      restricted AST arithmetic evaluator.
+    pattern: eval(...)
+    metadata:
+      category: security
+      cwe: "CWE-95"
+      confidence: HIGH
+
+  - id: flymy.sota.python.httpx-follow-redirects-ssrf-candidate
+    languages: [python]
+    severity: WARNING
+    message: >
+      httpx.Client(follow_redirects=True) detected. If targeting a user-supplied
+      or tenant-configured base URL / domain, this enables full-response SSRF
+      and cross-origin redirect bypasses. Route through verified_outbound_http
+      with DNS pinning and follow_redirects=False.
+    pattern-either:
+      - pattern: httpx.Client(..., follow_redirects=True, ...)
+      - pattern: httpx.AsyncClient(..., follow_redirects=True, ...)
+    metadata:
+      category: security
+      cwe: "CWE-918"
+      confidence: MEDIUM
+
+  - id: flymy.sota.python.django-admin-mark-safe-fstring
+    languages: [python]
+    severity: ERROR
+    message: >
+      Unescaped f-string or format string passed into mark_safe(). User-controlled
+      model fields (project names, usernames, logs, URLs) cause Stored XSS in
+      Django Admin. Replace with django.utils.html.format_html().
+    pattern-either:
+      - pattern: mark_safe(f"...")
+      - pattern: mark_safe($S.format(...))
+      - pattern: mark_safe($S % ...)
+    metadata:
+      category: security
+      cwe: "CWE-79"
+      confidence: HIGH
+
+  - id: flymy.sota.python.paramiko-auto-add-policy
+    languages: [python]
+    severity: WARNING
+    message: >
+      paramiko.AutoAddPolicy() automatically trusts unknown SSH host keys,
+      allowing MITM attacks against GPU or compute nodes. Pin known host keys.
+    pattern: paramiko.AutoAddPolicy()
+    metadata:
+      category: security
+      cwe: "CWE-295"
+      confidence: HIGH
+
+  - id: flymy.sota.python.subprocess-ffmpeg-unfiltered-env
+    languages: [python]
+    severity: WARNING
+    message: >
+      subprocess.Popen / subprocess.run without an explicit minimal env= dict
+      inherits the full worker os.environ (API keys, DB credentials, signing keys).
+      When invoking media/external binaries (e.g. ffmpeg), pass a minimal env
+      and enforce -protocol_whitelist file,pipe.
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.Popen($CMD, ...)
+          - pattern: subprocess.run($CMD, ...)
+      - pattern-not: subprocess.Popen($CMD, ..., env=$ENV, ...)
+      - pattern-not: subprocess.run($CMD, ..., env=$ENV, ...)
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: (?i).*(ffmpeg|ffprobe|bounded_cmd).*
+    metadata:
+      category: security
+      cwe: "CWE-78"
+      confidence: MEDIUM
+
+  - id: flymy.sota.python.non-csprng-public-id
+    languages: [python]
+    severity: WARNING
+    message: >
+      Non-cryptographic random.choices() used inside an ID or token helper.
+      Capability URLs and public IDs must use secrets.choice() / secrets.token_urlsafe()
+      with >= 80 bits of entropy.
+    patterns:
+      - pattern: random.choices(...)
+      - pattern-inside: |
+          def $FN(...):
+            ...
+      - metavariable-regex:
+          metavariable: $FN
+          regex: (?i).*(id|token|nonce|key|segment|handle|secret).*
+    metadata:
+      category: security
+      cwe: "CWE-330"
+      confidence: MEDIUM
+
+  - id: flymy.sota.k8s.privileged-container
+    languages: [yaml]
+    severity: ERROR
+    message: >
+      Container securityContext sets privileged: true. Combined with any web/worker
+      RCE or file read, this enables immediate host node takeover.
+    pattern: |
+      securityContext:
+        ...
+        privileged: true
+    metadata:
+      category: security
+      cwe: "CWE-250"
+      confidence: HIGH
+
+  - id: flymy.sota.k8s.kubeconfig-mount-in-workload
+    languages: [yaml]
+    severity: ERROR
+    message: >
+      Workload mounts kubeconfig at /root/.kube. Isolate Kubernetes scaling into
+      a dedicated least-privilege worker instead of mounting cluster credentials
+      into web or general Celery pods.
+    pattern: |
+      mountPath: "/root/.kube"
+    metadata:
+      category: security
+      cwe: "CWE-269"
+      confidence: HIGH
+
+  - id: flymy.sota.gcp.iam-set-metadata-permission
+    languages: [yaml]
+    severity: ERROR
+    message: >
+      GCP IAM custom role grants compute.instances.setMetadata. Ensure every
+      binding using this role has a strict CEL IAM condition scoping it to
+      broker-owned instances only (never project-wide over GKE nodes).
+    pattern: |
+      permissions:
+        ...
+        - compute.instances.setMetadata
+    metadata:
+      category: security
+      cwe: "CWE-732"
+      confidence: HIGH
+
+  - id: flymy.sota.python.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >
+      subprocess invocation with shell=True or os.system/os.popen detected.
+      If any argument includes user/LLM/external input, this allows OS Command Injection (RCE).
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+    metadata:
+      category: security
+      cwe: "CWE-78"
+      confidence: HIGH
+
+  - id: flymy.sota.python.unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: >
+      Unsafe deserialization (pickle.loads / yaml.load without SafeLoader / torch.load without weights_only=True)
+      allows arbitrary code execution on untrusted data.
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load($DATA)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: marshal.loads(...)
+    metadata:
+      category: security
+      cwe: "CWE-502"
+      confidence: HIGH
+
+  - id: flymy.sota.python.tarfile-zip-slip
+    languages: [python]
+    severity: WARNING
+    message: >
+      tarfile.extractall() without filter="data" or path validation can allow Zip Slip arbitrary file overwrite.
+    patterns:
+      - pattern: $TAR.extractall(...)
+      - pattern-not: $TAR.extractall(..., filter=$F, ...)
+    metadata:
+      category: security
+      cwe: "CWE-22"
+      confidence: MEDIUM
+
+  - id: flymy.sota.js.child-process-shell-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >
+      child_process.exec / execSync or spawn with shell:true invokes a shell.
+      Any untrusted, repo, MCP, or LLM-controlled input reaching the command string leads to RCE.
+    pattern-either:
+      - pattern: exec($CMD, ...)
+      - pattern: execSync($CMD, ...)
+      - pattern: child_process.exec($CMD, ...)
+      - pattern: child_process.execSync($CMD, ...)
+      - pattern: 'spawn($BIN, $ARGS, { ..., shell: true, ... })'
+      - pattern: 'spawnSync($BIN, $ARGS, { ..., shell: true, ... })'
+    metadata:
+      category: security
+      cwe: "CWE-78"
+      confidence: MEDIUM
+
+  - id: flymy.sota.js.vm-not-a-sandbox
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >
+      Node.js vm module (runInNewContext / runInContext / Script) is NOT a security sandbox
+      and is trivially escapable to host RCE via prototype/constructor traversal.
+    pattern-either:
+      - pattern: vm.runInNewContext(...)
+      - pattern: vm.runInContext(...)
+      - pattern: vm.runInThisContext(...)
+      - pattern: new vm.Script(...)
+    metadata:
+      category: security
+      cwe: "CWE-94"
+      confidence: HIGH
+
+  - id: flymy.sota.js.raw-sql-unsafe
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >
+      Unsafe raw SQL execution ($queryRawUnsafe / $executeRawUnsafe / knex.raw with template interpolation).
+      Verify strict parameterization against SQL Injection.
+    pattern-either:
+      - pattern: $DB.$queryRawUnsafe(...)
+      - pattern: $DB.$executeRawUnsafe(...)
+      - pattern: knex.raw(`...`, ...)
+    metadata:
+      category: security
+      cwe: "CWE-89"
+      confidence: HIGH
+
+  - id: flymy.sota.iac.docker-socket-mount
+    languages: [yaml]
+    severity: ERROR
+    message: >
+      Mounting /var/run/docker.sock into a container grants root-equivalent control over the host
+      to any code execution or container escape inside that container.
+    pattern: |
+      volumes:
+        ...
+        - /var/run/docker.sock:/var/run/docker.sock
+    metadata:
+      category: security
+      cwe: "CWE-250"
+      confidence: HIGH

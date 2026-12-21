@@ -1,0 +1,412 @@
+# FlyMy Aegis v3.0 - Original Commercial-Clean Intra-File Taint Rules (Apache-2.0 / FlyMy IP)
+# Designed for Opengrep (`--taint-intrafile`) and compatible with Semgrep OSS syntax.
+# Zero Semgrep Registry license restrictions.
+
+rules:
+  # ============================================================================
+  # 1. PYTHON TAINT RULES (FastAPI, Flask, Django, MCP, CLI)
+  # ============================================================================
+  - id: aegis.taint.py.cmd-injection
+    mode: taint
+    severity: ERROR
+    languages: [python]
+    message: "Untrusted input flows into OS command execution sink (potential RCE)."
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.json.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+      - pattern: request.data.get(...)
+      - pattern: request.query_params.get(...)
+      - pattern: os.environ.get(...)
+      - pattern: input(...)
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
+    pattern-sinks:
+      - pattern: os.system($CMD)
+      - pattern: os.popen($CMD)
+      - pattern: subprocess.run($CMD, ..., shell=True, ...)
+      - pattern: subprocess.Popen($CMD, ..., shell=True, ...)
+      - pattern: subprocess.call($CMD, ..., shell=True, ...)
+      - pattern: subprocess.check_output($CMD, ..., shell=True, ...)
+      - pattern: asyncio.create_subprocess_shell($CMD, ...)
+
+  - id: aegis.taint.py.sql-injection
+    mode: taint
+    severity: ERROR
+    languages: [python]
+    message: "Untrusted input flows into raw SQL execution sink (potential SQL injection)."
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.json.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+      - pattern: request.data.get(...)
+      - pattern: request.query_params.get(...)
+    pattern-sinks:
+      - pattern: $CUR.execute(f"...", ...)
+      - pattern: $CUR.execute("..." % $X, ...)
+      - pattern: $CUR.execute("...".format(...), ...)
+      - pattern: $CUR.execute($A + $B, ...)
+      - pattern: text(f"...")
+
+  - id: aegis.taint.py.ssrf
+    mode: taint
+    severity: ERROR
+    languages: [python]
+    message: "Untrusted URL input flows into outbound HTTP client (potential SSRF)."
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.json.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+      - pattern: request.data.get(...)
+      - pattern: request.query_params.get(...)
+    pattern-sanitizers:
+      - pattern: validate_url(...)
+      - pattern: is_safe_url(...)
+      - pattern: check_ssrf(...)
+    pattern-sinks:
+      - pattern: requests.get($URL, ...)
+      - pattern: requests.post($URL, ...)
+      - pattern: requests.request($M, $URL, ...)
+      - pattern: httpx.get($URL, ...)
+      - pattern: httpx.post($URL, ...)
+      - pattern: $CLIENT.get($URL, ...)
+      - pattern: $CLIENT.post($URL, ...)
+      - pattern: urllib.request.urlopen($URL, ...)
+
+  - id: aegis.taint.py.path-traversal
+    mode: taint
+    severity: ERROR
+    languages: [python]
+    message: "Untrusted path input flows into file system read/write sink without containment check."
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.json.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+      - pattern: request.data.get(...)
+      - pattern: request.query_params.get(...)
+    pattern-sanitizers:
+      - pattern: secure_filename(...)
+      - pattern: os.path.basename(...)
+    pattern-sinks:
+      - pattern: open($P, ...)
+      - pattern: Path($P).read_text(...)
+      - pattern: Path($P).read_bytes(...)
+      - pattern: Path($P).write_text(...)
+      - pattern: send_file($P, ...)
+      - pattern: FileResponse($P, ...)
+
+  - id: aegis.taint.py.ssti
+    mode: taint
+    severity: ERROR
+    languages: [python]
+    message: "Untrusted input flows into server-side template compilation (SSTI / RCE)."
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.json.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+      - pattern: request.data.get(...)
+      - pattern: request.query_params.get(...)
+    pattern-sinks:
+      - pattern: jinja2.Template($T, ...)
+      - pattern: Template($T, ...)
+      - pattern: render_template_string($T, ...)
+      - pattern: $ENV.from_string($T, ...)
+
+  - id: aegis.taint.py.deserialization
+    mode: taint
+    severity: ERROR
+    languages: [python]
+    message: "Untrusted input flows into unsafe Python deserialization (pickle/yaml/marshal RCE)."
+    pattern-sources:
+      - pattern: request.data
+      - pattern: request.body
+      - pattern: request.get_data(...)
+      - pattern: request.files[...]
+    pattern-sinks:
+      - pattern: pickle.loads($X)
+      - pattern: pickle.load($X)
+      - pattern: yaml.load($X)
+      - pattern: yaml.unsafe_load($X)
+      - pattern: marshal.loads($X)
+
+  - id: aegis.taint.py.code-eval
+    mode: taint
+    severity: ERROR
+    languages: [python]
+    message: "Untrusted input flows into eval()/exec() dynamic execution."
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.json.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+      - pattern: request.data.get(...)
+      - pattern: request.query_params.get(...)
+    pattern-sinks:
+      - pattern: eval($X, ...)
+      - pattern: exec($X, ...)
+
+  - id: aegis.taint.py.open-redirect
+    mode: taint
+    severity: WARNING
+    languages: [python]
+    message: "Untrusted redirect target flows into HTTP redirect sink."
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.query_params.get(...)
+    pattern-sanitizers:
+      - pattern: url_has_allowed_host_and_scheme(...)
+    pattern-sinks:
+      - pattern: redirect($URL, ...)
+      - pattern: RedirectResponse($URL, ...)
+      - pattern: HttpResponseRedirect($URL, ...)
+
+  # ============================================================================
+  # 2. TYPESCRIPT / JAVASCRIPT TAINT RULES (Express, Next.js, Fastify, Hono, MCP)
+  # ============================================================================
+  - id: aegis.taint.js.cmd-injection
+    mode: taint
+    severity: ERROR
+    languages: [javascript, typescript]
+    message: "Untrusted request input flows into child_process execution (potential RCE)."
+    pattern-sources:
+      - pattern: req.body
+      - pattern: req.query
+      - pattern: req.params
+      - pattern: req.headers
+      - pattern: request.json()
+      - pattern: c.req.json()
+      - pattern: c.req.query(...)
+      - pattern: searchParams.get(...)
+    pattern-sinks:
+      - pattern: exec($CMD, ...)
+      - pattern: execSync($CMD, ...)
+      - pattern: child_process.exec($CMD, ...)
+      - pattern: child_process.execSync($CMD, ...)
+      - pattern: 'spawn($CMD, ..., { ..., shell: true, ... })'
+      - pattern: 'spawnSync($CMD, ..., { ..., shell: true, ... })'
+
+  - id: aegis.taint.js.sql-injection
+    mode: taint
+    severity: ERROR
+    languages: [javascript, typescript]
+    message: "Untrusted input flows into unsafe raw SQL query API."
+    pattern-sources:
+      - pattern: req.body
+      - pattern: req.query
+      - pattern: req.params
+      - pattern: request.json()
+      - pattern: c.req.json()
+      - pattern: searchParams.get(...)
+    pattern-sinks:
+      - pattern: $DB.$queryRawUnsafe($SQL, ...)
+      - pattern: $DB.$executeRawUnsafe($SQL, ...)
+      - pattern: knex.raw($SQL, ...)
+      - pattern: $DB.query(`...${$X}...`, ...)
+      - pattern: $DB.execute(`...${$X}...`, ...)
+
+  - id: aegis.taint.js.ssrf
+    mode: taint
+    severity: ERROR
+    languages: [javascript, typescript]
+    message: "Untrusted URL flows into server-side HTTP fetch/axios request (potential SSRF)."
+    pattern-sources:
+      - pattern: req.body
+      - pattern: req.query
+      - pattern: req.params
+      - pattern: request.json()
+      - pattern: c.req.json()
+      - pattern: searchParams.get(...)
+    pattern-sanitizers:
+      - pattern: validateUrl(...)
+      - pattern: assertSafeUrl(...)
+    pattern-sinks:
+      - pattern: fetch($URL, ...)
+      - pattern: axios.get($URL, ...)
+      - pattern: axios.post($URL, ...)
+      - pattern: axios($URL, ...)
+      - pattern: got($URL, ...)
+      - pattern: undici.request($URL, ...)
+
+  - id: aegis.taint.js.path-traversal
+    mode: taint
+    severity: ERROR
+    languages: [javascript, typescript]
+    message: "Untrusted path input flows into Node fs file access without containment check."
+    pattern-sources:
+      - pattern: req.body
+      - pattern: req.query
+      - pattern: req.params
+      - pattern: searchParams.get(...)
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+    pattern-sinks:
+      - pattern: fs.readFile($P, ...)
+      - pattern: fs.readFileSync($P, ...)
+      - pattern: fs.writeFile($P, ...)
+      - pattern: fs.writeFileSync($P, ...)
+      - pattern: fs.promises.readFile($P, ...)
+      - pattern: fs.promises.writeFile($P, ...)
+      - pattern: res.sendFile($P, ...)
+
+  - id: aegis.taint.js.code-eval
+    mode: taint
+    severity: ERROR
+    languages: [javascript, typescript]
+    message: "Untrusted input flows into eval / Function / Node vm execution (RCE)."
+    pattern-sources:
+      - pattern: req.body
+      - pattern: req.query
+      - pattern: req.params
+      - pattern: request.json()
+      - pattern: searchParams.get(...)
+    pattern-sinks:
+      - pattern: eval($X)
+      - pattern: new Function(..., $X)
+      - pattern: vm.runInNewContext($X, ...)
+      - pattern: vm.runInThisContext($X, ...)
+      - pattern: vm.runInContext($X, ...)
+
+  - id: aegis.taint.js.open-redirect
+    mode: taint
+    severity: WARNING
+    languages: [javascript, typescript]
+    message: "Untrusted redirect URL flows into HTTP redirect."
+    pattern-sources:
+      - pattern: req.query
+      - pattern: req.body
+      - pattern: searchParams.get(...)
+    pattern-sinks:
+      - pattern: res.redirect($URL)
+      - pattern: NextResponse.redirect($URL, ...)
+
+  - id: aegis.taint.js.xss-dom-or-html
+    mode: taint
+    severity: WARNING
+    languages: [javascript, typescript]
+    message: "Untrusted input flows into unescaped HTML response or DOM sink."
+    pattern-sources:
+      - pattern: req.query
+      - pattern: req.body
+      - pattern: req.params
+      - pattern: location.search
+      - pattern: location.hash
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: sanitizeHtml(...)
+    pattern-sinks:
+      - pattern: $EL.innerHTML = $X
+      - pattern: document.write($X)
+      - pattern: res.send(`...<...${$X}...`)
+
+  # ============================================================================
+  # 3. GO TAINT RULES (net/http, Gin, Fiber, Echo)
+  # ============================================================================
+  - id: aegis.taint.go.cmd-injection
+    mode: taint
+    severity: ERROR
+    languages: [go]
+    message: "Untrusted HTTP input flows into os/exec shell execution (RCE)."
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+      - pattern: $C.Query(...)
+      - pattern: $C.Param(...)
+    pattern-sinks:
+      - pattern: exec.Command("sh", "-c", $CMD)
+      - pattern: exec.Command("bash", "-c", $CMD)
+      - pattern: exec.CommandContext($CTX, "sh", "-c", $CMD)
+      - pattern: exec.CommandContext($CTX, "bash", "-c", $CMD)
+
+  - id: aegis.taint.go.ssrf
+    mode: taint
+    severity: ERROR
+    languages: [go]
+    message: "Untrusted HTTP input flows into outbound net/http client (potential SSRF)."
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+      - pattern: $C.Query(...)
+    pattern-sinks:
+      - pattern: http.Get($URL)
+      - pattern: http.Post($URL, ...)
+      - pattern: http.NewRequest($M, $URL, ...)
+      - pattern: http.NewRequestWithContext($CTX, $M, $URL, ...)
+
+  - id: aegis.taint.go.path-traversal
+    mode: taint
+    severity: ERROR
+    languages: [go]
+    message: "Untrusted HTTP input flows into filesystem read/write sink."
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+      - pattern: $C.Query(...)
+      - pattern: $C.Param(...)
+    pattern-sanitizers:
+      - pattern: filepath.Base(...)
+    pattern-sinks:
+      - pattern: os.ReadFile($P)
+      - pattern: os.Open($P)
+      - pattern: os.WriteFile($P, ...)
+
+  - id: aegis.taint.go.sql-injection
+    mode: taint
+    severity: ERROR
+    languages: [go]
+    message: "Untrusted HTTP input flows into formatted SQL query."
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+      - pattern: $C.Query(...)
+      - pattern: $C.Param(...)
+    pattern-sinks:
+      - pattern: $DB.Query(fmt.Sprintf(...), ...)
+      - pattern: $DB.Exec(fmt.Sprintf(...), ...)
+      - pattern: $DB.QueryRow(fmt.Sprintf(...), ...)
+
+  # ============================================================================
+  # 4. JAVA / PHP / RUBY TAINT RULES
+  # ============================================================================
+  - id: aegis.taint.java.cmd-and-sql
+    mode: taint
+    severity: ERROR
+    languages: [java]
+    message: "Untrusted servlet parameter flows into Runtime.exec or Statement.execute."
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: $REQ.getHeader(...)
+    pattern-sinks:
+      - pattern: Runtime.getRuntime().exec($CMD)
+      - pattern: $STMT.execute($SQL)
+      - pattern: $STMT.executeQuery($SQL)
+
+  - id: aegis.taint.php.rce-and-include
+    mode: taint
+    severity: ERROR
+    languages: [php]
+    message: "Untrusted PHP request superglobal flows into command execution or file inclusion."
+    pattern-sources:
+      - pattern: $_GET[...]
+      - pattern: $_POST[...]
+      - pattern: $_REQUEST[...]
+    pattern-sanitizers:
+      - pattern: escapeshellarg(...)
+      - pattern: escapeshellcmd(...)
+    pattern-sinks:
+      - pattern: system($X)
+      - pattern: shell_exec($X)
+      - pattern: exec($X)
+      - pattern: passthru($X)
+      - pattern: unserialize($X)

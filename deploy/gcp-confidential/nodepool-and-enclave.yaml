@@ -1,0 +1,199 @@
+# FlyMy.AI Level 1 Confidential Audit Enclave - GCP Confidential GKE (AMD SEV-SNP) Manifests
+#
+# 1. Provision Confidential SEV-SNP Node Pool in GKE (run once):
+#   gcloud container node-pools create confidential-audit-sev-snp \
+#     --cluster=<YOUR_GKE_CLUSTER> --region=us-central1 \
+#     --machine-type=c3d-standard-8 \
+#     --confidential-node-type=SEV_SNP \
+#     --spot --min-nodes=0 --max-nodes=8 --enable-autoscaling \
+#     --node-labels=flymy.ai/workload=confidential-audit \
+#     --node-taints=flymy.ai/confidential-audit=true:NoSchedule \
+#     --shielded-secure-boot --shielded-integrity-monitoring
+#
+# 2. Apply manifests below via Flux or kubectl in your cluster.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: confidential-audit
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Strict NetworkPolicy:
+# - Ingress ONLY from production backend pods on port 8443 (opaque ciphertext proxy)
+# - Egress ONLY DNS + public HTTPS (443) for git clone & approved ZDR/BYO LLM endpoints
+# - ALL RFC1918, link-local / GCP metadata (169.254.0.0/16), and cluster services DENIED
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: confidential-audit-isolation
+  namespace: confidential-audit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: flymy-audit-enclave
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: backend
+          podSelector:
+            matchLabels:
+              app: backend
+      ports:
+        - protocol: TCP
+          port: 8443
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# Pre-pull DaemonSet on confidential-audit nodes so fresh enclave pods start in 2-5 seconds
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: audit-enclave-image-prepull
+  namespace: confidential-audit
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: audit-enclave-prepull
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: audit-enclave-prepull
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        flymy.ai/workload: confidential-audit
+      tolerations:
+        - key: flymy.ai/confidential-audit
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      initContainers:
+        - name: prepull
+          # Pinned by immutable SHA-256 digest matching open-source GitHub release & Cosign signature
+          image: ghcr.io/flymyai/aegis-enclave@sha256:REPLACE_WITH_SIGNED_DIGEST
+          command: ["python3", "-c", "print('prepulled')"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              cpu: 10m
+              memory: 16Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65535
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+---
+# Ephemeral Per-Audit Enclave Pod Template (spawned by backend controller, TTL max 60m)
+# Uses RAM-only tmpfs (/work) with zero persistent disk writes and no SA token.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audit-enclave-pod-template
+  namespace: confidential-audit
+data:
+  pod-spec.yaml: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      namespace: confidential-audit
+      labels:
+        app.kubernetes.io/name: flymy-audit-enclave
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 3600
+      automountServiceAccountToken: false
+      nodeSelector:
+        flymy.ai/workload: confidential-audit
+      tolerations:
+        - key: flymy.ai/confidential-audit
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: enclave
+          image: ghcr.io/flymyai/aegis-enclave@sha256:REPLACE_WITH_SIGNED_DIGEST
+          ports:
+            - containerPort: 8443
+              name: enclave-http
+          resources:
+            requests:
+              cpu: "2"
+              memory: "6Gi"
+            limits:
+              cpu: "4"
+              memory: "8Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: ram-work
+              mountPath: /work
+            - name: ram-tmp
+              mountPath: /tmp
+      volumes:
+        - name: ram-work
+          emptyDir:
+            medium: Memory
+            sizeLimit: 5Gi
+        - name: ram-tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi

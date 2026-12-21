@@ -1,0 +1,172 @@
+rules:
+  - id: local.javascript.eval-usage
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Dynamic code execution sink found. Trace whether attacker-controlled data reaches it."
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+      - pattern: setTimeout("...", ...)
+      - pattern: setInterval("...", ...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      source: local-offline-rules
+
+  - id: local.javascript.dom-html-sink
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Direct HTML DOM sink found. Trace input origin and sanitizer before calling it XSS.
+    pattern-either:
+      - pattern: $EL.innerHTML = ...
+      - pattern: $EL.outerHTML = ...
+      - pattern: $EL.insertAdjacentHTML(..., ...)
+      - pattern: document.write(...)
+      - pattern: document.writeln(...)
+      - pattern: $PARSER.parseFromString(..., "text/html")
+      - pattern: $RANGE.createContextualFragment(...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      source: local-offline-rules
+
+  - id: local.react.dangerously-set-inner-html-jsx
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: React dangerouslySetInnerHTML sink in JSX/object. Verify sanitization and untrusted sources.
+    pattern-either:
+      - pattern: '<$TAG dangerouslySetInnerHTML={$VAL} />'
+      - pattern: '<$TAG dangerouslySetInnerHTML={$VAL}>...</$TAG>'
+      - pattern: '{ dangerouslySetInnerHTML: $VAL }'
+    metadata:
+      category: security
+      confidence: HIGH
+      source: local-offline-rules
+
+  - id: local.react.iframe-unsafe-sandbox
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Iframe sandbox combines allow-scripts and allow-same-origin, which lets sandboxed content escape the sandbox if same-origin.
+    pattern-either:
+      - pattern: '<iframe ... sandbox=$SB ... />'
+      - pattern: '<iframe ... sandbox=$SB ...>...</iframe>'
+    metavariable-regex:
+      metavariable: $SB
+      regex: (?=.*allow-scripts)(?=.*allow-same-origin)
+    metadata:
+      category: security
+      confidence: HIGH
+      source: local-offline-rules
+
+  - id: local.react.iframe-srcdoc
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Iframe srcDoc renders raw HTML inside an iframe. Verify sandbox isolation and origin trust.
+    pattern-either:
+      - pattern: '<iframe ... srcDoc={$VAL} ... />'
+      - pattern: '<iframe ... srcDoc={$VAL} ...>...</iframe>'
+      - pattern: $EL.srcdoc = ...
+    metadata:
+      category: security
+      confidence: HIGH
+      source: local-offline-rules
+
+  - id: local.javascript.postmessage-wildcard
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: postMessage uses wildcard targetOrigin "*". Verify no tokens, secrets, or sensitive state can leak to hostile frames/openers.
+    pattern-either:
+      - pattern: $WIN.postMessage(..., "*")
+      - pattern: postMessage(..., "*")
+    metadata:
+      category: security
+      confidence: HIGH
+      source: local-offline-rules
+
+  - id: local.javascript.postmessage-listener
+    languages: [javascript, typescript]
+    severity: INFO
+    message: Window message listener found. Verify strict event.origin exact-match validation (not includes/endsWith/regex without anchors) and event.source checks.
+    pattern-either:
+      - pattern: window.addEventListener("message", ...)
+      - pattern: addEventListener("message", ...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      source: local-offline-rules
+
+  - id: local.javascript.dynamic-redirect
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Dynamic navigation/redirect sink. Verify URL scheme allowlist (http/https or relative path) to prevent javascript: XSS or open redirect."
+    pattern-either:
+      - pattern: window.location.href = $URL
+      - pattern: window.location.assign($URL)
+      - pattern: window.location.replace($URL)
+      - pattern: location.href = $URL
+      - pattern: window.open($URL, ...)
+    metadata:
+      category: security
+      confidence: LOW
+      source: local-offline-rules
+
+  - id: local.react.markdown-raw-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: Markdown renderer allows raw HTML (rehypeRaw / skipHtml=false). Verify strict sanitization (rehype-sanitize / DOMPurify) against XSS in untrusted/LLM content.
+    pattern-either:
+      - pattern: rehypeRaw
+      - pattern: '<ReactMarkdown ... rehypePlugins={[..., rehypeRaw, ...]} ... />'
+      - pattern: '<ReactMarkdown ... rehypePlugins={[..., rehypeRaw, ...]} ...>...</ReactMarkdown>'
+    metadata:
+      category: security
+      confidence: HIGH
+      source: local-offline-rules
+
+  - id: local.javascript.storage-sensitive-key
+    languages: [javascript, typescript]
+    severity: INFO
+    message: Client storage (localStorage/sessionStorage) writes potentially sensitive auth/token/key material (accessible to any XSS on the origin).
+    pattern-either:
+      - pattern: localStorage.setItem($KEY, ...)
+      - pattern: sessionStorage.setItem($KEY, ...)
+    metavariable-regex:
+      metavariable: $KEY
+      regex: (?i).*(token|auth|secret|key|jwt|session|password|cred).*
+    metadata:
+      category: security
+      confidence: MEDIUM
+      source: local-offline-rules
+
+  - id: local.javascript.websocket-construction
+    languages: [javascript, typescript]
+    severity: INFO
+    message: WebSocket endpoint found. Check token transport (avoid query params), Origin validation, and message rendering into DOM.
+    pattern: new WebSocket(...)
+    metadata:
+      category: security
+      confidence: LOW
+      source: local-offline-rules
+
+  - id: local.javascript.service-worker-register
+    languages: [javascript, typescript]
+    severity: INFO
+    message: Service worker registration found. Check scope, imported scripts, and cache clearing on logout.
+    pattern: navigator.serviceWorker.register(...)
+    metadata:
+      category: security
+      confidence: LOW
+      source: local-offline-rules
+
+  - id: local.javascript.target-blank-no-noopener
+    languages: [javascript, typescript]
+    severity: INFO
+    message: Anchor with target="_blank" found without explicit rel containing noopener/noreferrer.
+    patterns:
+      - pattern: '<a ... target="_blank" ...>...</a>'
+      - pattern-not: '<a ... rel=$REL ...>...</a>'
+    metadata:
+      category: security
+      confidence: LOW
+      source: local-offline-rules
